@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 - 2026-12-24
+
+- Add `as_of` vintage history parameter and futures, well-production, and drilling fetchers (#23).
+- Surface HTTP 402 recovery URLs and proactive billing warning headers (#23).
+- Attach Ed25519 cryptographic receipt verification fields on responses (#23).
+
 ## 0.3.2 - 2026-10-17
 
 - Support OpenBB core 2.x while retaining compatibility with core 1.5.1.
