@@ -335,9 +335,13 @@ class TestHistoricalProviderRegistration:
         assert "OilHistorical" in oilpriceapi_provider.fetcher_dict
 
     def test_fetcher_count(self):
-        """Test that provider has both fetchers."""
+        """Test that provider registers all expected fetchers."""
         from openbb_oilpriceapi import oilpriceapi_provider
 
-        assert len(oilpriceapi_provider.fetcher_dict) == 2
-        assert "OilPrice" in oilpriceapi_provider.fetcher_dict
-        assert "OilHistorical" in oilpriceapi_provider.fetcher_dict
+        assert set(oilpriceapi_provider.fetcher_dict) == {
+            "OilPrice",
+            "OilHistorical",
+            "OilFutures",
+            "OilWellProduction",
+            "OilDrilling",
+        }

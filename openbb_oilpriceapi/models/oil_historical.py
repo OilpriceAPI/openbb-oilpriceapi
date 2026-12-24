@@ -3,21 +3,26 @@
 from datetime import datetime
 from math import isfinite
 from typing import Any, Literal
+from urllib.parse import urlencode
 
 import httpx
+from openbb_core.provider.abstract.data import Data
 from openbb_core.provider.abstract.fetcher import Fetcher
 from openbb_core.provider.abstract.query_params import QueryParams
-from openbb_core.provider.abstract.data import Data
 from pydantic import Field, field_validator
-from openbb_oilpriceapi.utils.constants import (
-    SYMBOL_MAPPING,
-    AVAILABLE_SYMBOLS,
-    OILPRICEAPI_BASE_URL,
-)
 from openbb_oilpriceapi.models.oil_price import (
     AuthenticationError,
     OilPriceAPIFetcher,
     ResponseSchemaError,
+    attach_signature_receipt,
+    normalize_as_of,
+    parse_signature_receipt,
+)
+from openbb_oilpriceapi.utils.attestation import SignatureReceipt
+from openbb_oilpriceapi.utils.constants import (
+    AVAILABLE_SYMBOLS,
+    OILPRICEAPI_BASE_URL,
+    SYMBOL_MAPPING,
 )
 from openbb_oilpriceapi.utils.telemetry import build_request_headers
 
@@ -51,6 +56,11 @@ class OilHistoricalQueryParams(QueryParams):
         default="past_week",
         description="Versioned OilPriceAPI historical period to request.",
     )
+    as_of: str | None = Field(
+        default=None,
+        description="Optional point-in-time vintage timestamp (ISO-8601 date or UTC datetime) "
+        "for revision-accurate historical retrieval.",
+    )
 
     @field_validator("symbol", mode="before")
     @classmethod
@@ -63,6 +73,12 @@ class OilHistoricalQueryParams(QueryParams):
             )
         return v_upper
 
+    @field_validator("as_of", mode="before")
+    @classmethod
+    def validate_as_of(cls, v: Any) -> str | None:
+        """Validate and normalize ISO-8601 point-in-time vintage."""
+        return normalize_as_of(v)
+
 
 class OilHistoricalData(Data):
     """OilPriceAPI Historical Price Data Model."""
@@ -74,6 +90,14 @@ class OilHistoricalData(Data):
     unit: str = Field(description="The API-provided unit of measurement.")
     source: str | None = Field(
         default=None, description="The API-provided source label, when available."
+    )
+    as_of: str | None = Field(
+        default=None,
+        description="Point-in-time vintage timestamp requested or returned by the API.",
+    )
+    signature_receipt: SignatureReceipt | None = Field(
+        default=None,
+        description="Ed25519 cryptographic attestation receipt metadata, when present in response headers.",
     )
 
 
@@ -105,10 +129,15 @@ class OilHistoricalFetcher(Fetcher[OilHistoricalQueryParams, list[OilHistoricalD
 
         # Map OpenBB symbol to OilPriceAPI code
         oilpriceapi_code = SYMBOL_MAPPING.get(query.symbol, query.symbol)
-        url = f"{OILPRICEAPI_BASE_URL}/prices/{query.period}?by_code={oilpriceapi_code}"
+        params: dict[str, str] = {"by_code": oilpriceapi_code}
+        if query.as_of:
+            params["as_of"] = query.as_of
+        url = f"{OILPRICEAPI_BASE_URL}/prices/{query.period}?{urlencode(params)}"
 
         async with httpx.AsyncClient(timeout=30.0) as client:
-            data = await OilPriceAPIFetcher._fetch_with_retry(client, url, headers)
+            data, receipt = await OilPriceAPIFetcher._fetch_with_retry_metadata(
+                client, url, headers
+            )
 
             payload = data.get("data")
             records: Any = None
@@ -125,7 +154,7 @@ class OilHistoricalFetcher(Fetcher[OilHistoricalQueryParams, list[OilHistoricalD
                 raise ResponseSchemaError(
                     "OilPriceAPI returned no usable historical records in a successful response."
                 )
-            return records
+            return attach_signature_receipt(records, receipt)
 
     @staticmethod
     def transform_data(
@@ -199,6 +228,7 @@ class OilHistoricalFetcher(Fetcher[OilHistoricalQueryParams, list[OilHistoricalD
                     f"OilPriceAPI historical record {raw_code} has an empty unit."
                 )
 
+            as_of_val = item.get("as_of")
             results.append(
                 OilHistoricalData(
                     date=date,
@@ -211,6 +241,12 @@ class OilHistoricalFetcher(Fetcher[OilHistoricalQueryParams, list[OilHistoricalD
                         if isinstance(item.get("source"), str)
                         else None
                     ),
+                    as_of=(
+                        as_of_val
+                        if isinstance(as_of_val, str) and as_of_val.strip()
+                        else query.as_of
+                    ),
+                    signature_receipt=parse_signature_receipt(item),
                 )
             )
 
