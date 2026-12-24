@@ -18,8 +18,11 @@ models:
 
 | Provider model | Fetcher | Purpose |
 | --- | --- | --- |
-| `OilPrice` | `OilPriceAPIFetcher` | Latest available price record |
-| `OilHistorical` | `OilHistoricalFetcher` | Versioned historical-period records |
+| `OilPrice` | `OilPriceAPIFetcher` | Latest available price record (supports optional `as_of`) |
+| `OilHistorical` | `OilHistoricalFetcher` | Versioned historical-period records (supports optional `as_of`) |
+| `OilFutures` | `OilFuturesFetcher` | Versioned futures contracts and forward curves |
+| `OilWellProduction` | `OilWellProductionFetcher` | State-level and well-level production records |
+| `OilDrilling` | `OilDrillingFetcher` | Drilling intelligence datasets (`summary`, `frac_spreads`, `duc_wells`, `completions`, `wells_drilled`, `well_permits`) |
 
 These are provider fetchers, not an OpenBB router extension. OpenBB documents
 direct fetcher execution as the supported way to use a provider independently
@@ -103,17 +106,23 @@ for record in history:
 ```
 
 Supported request values are `past_day`, `past_week`, `past_month`, and
-`past_year`.
+`past_year`. Pass `as_of` (ISO-8601 date or UTC timestamp) for point-in-time
+vintage queries.
 Response timestamps, units, currencies, and source labels are taken from the
-API response. The provider raises a typed error instead of inventing values
-when a successful response is empty or malformed.
+API response. When OilPriceAPI returns Ed25519 attestation headers, each
+record carries `signature_receipt`, which can be verified against
+`https://api.oilpriceapi.com/.well-known/jwks.json` using
+`verify_signature_receipt` or `averify_signature_receipt`. The provider raises
+a typed error instead of inventing values when a successful response is empty
+or malformed.
 
 ## Error Recovery
 
-The public exception classes are:
+The public exception and warning classes are:
 
 - `AuthenticationError`: add or replace the configured API key.
-- `EntitlementError`: review the current [pricing and access options](https://www.oilpriceapi.com/pricing).
+- `EntitlementError`: surfaces HTTP `402`/`403` details including `checkout_url`, `credit_pack_checkout_url`, `upgrade_url`, and billing status when returned by the API, or links to [pricing and access options](https://www.oilpriceapi.com/pricing).
+- `BillingWarning`: warning emitted when `X-OilPriceAPI-Billing-Status` is present on a response.
 - `RateLimitError`: retry after the account's rate-limit window.
 - `ProviderTimeoutError`: retry the request later.
 - `ResponseSchemaError`: preserve the response context and report upstream schema drift.

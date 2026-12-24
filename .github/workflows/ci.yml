@@ -89,7 +89,13 @@ jobs:
 
           assert version("openbb-oilpriceapi") == os.environ["EXPECTED_VERSION"]
           assert oilpriceapi_provider.name == "oilpriceapi"
-          assert set(oilpriceapi_provider.fetcher_dict) == {"OilPrice", "OilHistorical"}
+          assert set(oilpriceapi_provider.fetcher_dict) == {
+              "OilPrice",
+              "OilHistorical",
+              "OilFutures",
+              "OilWellProduction",
+              "OilDrilling",
+          }
           matches = [
               entry_point
               for entry_point in entry_points(group="openbb_provider_extension")
