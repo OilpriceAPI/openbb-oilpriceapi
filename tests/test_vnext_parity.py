@@ -591,6 +591,16 @@ class TestOilFuturesFetcher:
         assert (record.period, record.derived) == ("quarter", True)
         assert record.delivery_end == "2027-03-31"
 
+    @pytest.mark.parametrize("symbol", ["NBP", "irish-power"])
+    def test_settlement_curves_refuse_as_of(self, symbol):
+        """The route has no vintage support, so as_of would return today's curve."""
+        with pytest.raises(ValueError, match="use date"):
+            OilFuturesQueryParams(symbol=symbol, as_of="2026-12-01T00:00:00Z")
+
+    def test_other_futures_still_accept_as_of(self):
+        query = OilFuturesQueryParams(symbol="BRENT", as_of="2026-12-01T00:00:00Z")
+        assert query.as_of
+
 
 class TestOilWellProductionFetcher:
     """Tests for OilWellProductionFetcher (state summary, state history, well detail)."""

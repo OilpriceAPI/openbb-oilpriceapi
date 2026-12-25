@@ -9,7 +9,7 @@ import httpx
 from openbb_core.provider.abstract.data import Data
 from openbb_core.provider.abstract.fetcher import Fetcher
 from openbb_core.provider.abstract.query_params import QueryParams
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from openbb_oilpriceapi.models.oil_price import (
     AuthenticationError,
     OilPriceAPIFetcher,
@@ -97,7 +97,8 @@ class OilFuturesQueryParams(QueryParams):
     )
     as_of: str | None = Field(
         default=None,
-        description="Optional point-in-time vintage timestamp (ISO-8601 date or UTC datetime).",
+        description="Optional point-in-time vintage timestamp (ISO-8601 date or UTC datetime). "
+        "Not available for NBP and IRISH_POWER; use date for those.",
     )
 
     @field_validator("symbol", mode="before")
@@ -142,6 +143,15 @@ class OilFuturesQueryParams(QueryParams):
     def validate_as_of(cls, v: Any) -> str | None:
         """Validate and normalize ISO-8601 point-in-time vintage."""
         return normalize_as_of(v)
+
+    @model_validator(mode="after")
+    def reject_as_of_for_settlement_curves(self) -> "OilFuturesQueryParams":
+        """These routes have no vintages, so as_of would return the latest curve."""
+        if self.as_of and self.symbol in SETTLEMENT_CURVE_SYMBOLS:
+            raise ValueError(
+                f"as_of is not available for {self.symbol}; use date for a trading date."
+            )
+        return self
 
 
 class OilFuturesData(Data):
