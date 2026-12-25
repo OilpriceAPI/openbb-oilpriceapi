@@ -43,7 +43,13 @@ FUTURES_CONTRACT_MAPPING: dict[str, str] = {
     "TTF": "ttf-gas",
     "JKM": "lng-jkm",
     "GOLD": "gold",
+    "NBP": "nbp-gas",
+    "IRISH_POWER": "irish-power",
 }
+
+# Daily settlement curves: the base route returns the whole curve, and there is
+# no /curve route.
+SETTLEMENT_CURVE_SYMBOLS: set[str] = {"NBP", "IRISH_POWER"}
 
 REVERSE_FUTURES_CONTRACT_MAPPING: dict[str, str] = {
     v: k for k, v in FUTURES_CONTRACT_MAPPING.items()

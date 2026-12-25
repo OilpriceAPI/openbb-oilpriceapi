@@ -543,6 +543,54 @@ class TestOilFuturesFetcher:
         assert [r.contract_code for r in records] == ["WTI_M1", "WTI_M2"]
         assert records[1].price == 71.85
 
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("view", ["latest", "curve"])
+    @pytest.mark.parametrize(
+        "symbol,slug,currency,unit",
+        [
+            ("NBP", "nbp-gas", "GBp", "pence per therm"),
+            ("irish-power", "irish-power", "EUR", "EUR per MWh"),
+        ],
+    )
+    async def test_settlement_curves_use_the_base_route(
+        self, view, symbol, slug, currency, unit
+    ):
+        url = f"https://api.oilpriceapi.com/v1/futures/{slug}?date=2026-12-23"
+        response = httpx.Response(
+            200,
+            json={
+                "currency": currency,
+                "unit": unit,
+                "trade_date": "2026-12-23",
+                "contracts": [
+                    {
+                        "contract": "2027-Q1",
+                        "period": "quarter",
+                        "delivery_start": "2027-01-01",
+                        "delivery_end": "2027-03-31",
+                        "settlement": 161.73,
+                        "derived": True,
+                    }
+                ],
+            },
+            request=httpx.Request("GET", url),
+        )
+        client = _patched_client(response)
+        query = OilFuturesQueryParams(symbol=symbol, view=view, date="2026-12-23")
+
+        with patch("httpx.AsyncClient", return_value=client):
+            raw = await OilFuturesFetcher.aextract_data(query, {"api_key": "test_key"})
+
+        assert client.get.call_args.args[0] == url
+        (record,) = OilFuturesFetcher.transform_data(query, raw)
+        assert record.contract_code == "2027-Q1"
+        assert record.price == record.settlement == 161.73
+        assert record.currency == currency
+        assert record.unit == unit
+        assert record.settlement_date == "2026-12-23"
+        assert (record.period, record.derived) == ("quarter", True)
+        assert record.delivery_end == "2027-03-31"
+
 
 class TestOilWellProductionFetcher:
     """Tests for OilWellProductionFetcher (state summary, state history, well detail)."""
