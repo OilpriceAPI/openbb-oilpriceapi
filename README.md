@@ -20,7 +20,7 @@ models:
 | --- | --- | --- |
 | `OilPrice` | `OilPriceAPIFetcher` | Latest available price record (supports optional `as_of`) |
 | `OilHistorical` | `OilHistoricalFetcher` | Versioned historical-period records (supports optional `as_of`) |
-| `OilFutures` | `OilFuturesFetcher` | Versioned futures contracts and forward curves |
+| `OilFutures` | `OilFuturesFetcher` | Versioned futures contracts and forward curves, plus daily UK NBP gas (`NBP`, pence per therm) and Irish power (`IRISH_POWER`, EUR per MWh) settlement curves |
 | `OilWellProduction` | `OilWellProductionFetcher` | State-level and well-level production records |
 | `OilDrilling` | `OilDrillingFetcher` | Drilling intelligence datasets (`summary`, `frac_spreads`, `duc_wells`, `completions`, `wells_drilled`, `well_permits`) |
 

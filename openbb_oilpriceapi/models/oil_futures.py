@@ -9,7 +9,7 @@ import httpx
 from openbb_core.provider.abstract.data import Data
 from openbb_core.provider.abstract.fetcher import Fetcher
 from openbb_core.provider.abstract.query_params import QueryParams
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from openbb_oilpriceapi.models.oil_price import (
     AuthenticationError,
     OilPriceAPIFetcher,
@@ -24,6 +24,7 @@ from openbb_oilpriceapi.utils.constants import (
     FUTURES_CONTRACT_MAPPING,
     OILPRICEAPI_BASE_URL,
     REVERSE_FUTURES_CONTRACT_MAPPING,
+    SETTLEMENT_CURVE_SYMBOLS,
 )
 from openbb_oilpriceapi.utils.telemetry import build_request_headers
 
@@ -79,7 +80,11 @@ class OilFuturesQueryParams(QueryParams):
     symbol: str = Field(
         default="BRENT",
         description="The futures contract family to fetch. "
-        f"Available symbols: {', '.join(AVAILABLE_FUTURES_SYMBOLS)}",
+        f"Available symbols: {', '.join(AVAILABLE_FUTURES_SYMBOLS)}. "
+        "NBP (UK gas, pence per therm) and IRISH_POWER (EUR per MWh, thinly "
+        "traded, so a settlement may be an exchange estimate) are daily "
+        "settlement curves; NBP quarters, seasons and years are averages "
+        "derived from the months.",
     )
     view: Literal["latest", "curve"] = Field(
         default="latest",
@@ -87,11 +92,13 @@ class OilFuturesQueryParams(QueryParams):
     )
     date: str | None = Field(
         default=None,
-        description="Optional ISO-8601 base date (YYYY-MM-DD) for forward curve queries.",
+        description="Optional ISO-8601 base date (YYYY-MM-DD) for forward curve queries, "
+        "or the trading date for NBP and IRISH_POWER.",
     )
     as_of: str | None = Field(
         default=None,
-        description="Optional point-in-time vintage timestamp (ISO-8601 date or UTC datetime).",
+        description="Optional point-in-time vintage timestamp (ISO-8601 date or UTC datetime). "
+        "Not available for NBP and IRISH_POWER; use date for those.",
     )
 
     @field_validator("symbol", mode="before")
@@ -137,6 +144,15 @@ class OilFuturesQueryParams(QueryParams):
         """Validate and normalize ISO-8601 point-in-time vintage."""
         return normalize_as_of(v)
 
+    @model_validator(mode="after")
+    def reject_as_of_for_settlement_curves(self) -> "OilFuturesQueryParams":
+        """These routes have no vintages, so as_of would return the latest curve."""
+        if self.as_of and self.symbol in SETTLEMENT_CURVE_SYMBOLS:
+            raise ValueError(
+                f"as_of is not available for {self.symbol}; use date for a trading date."
+            )
+        return self
+
 
 class OilFuturesData(Data):
     """OilPriceAPI Futures Contract Data Model."""
@@ -149,7 +165,26 @@ class OilFuturesData(Data):
         default=None, description="Delivery month label for the futures contract."
     )
     price: float = Field(description="Contract last or settlement price.")
-    currency: str = Field(description="The price currency (e.g., USD, EUR, GBP).")
+    currency: str = Field(
+        description="The price currency (e.g., USD, EUR, GBP). GBp is pence, not pounds."
+    )
+    unit: str | None = Field(
+        default=None, description="Quote unit, when provided (e.g., pence per therm)."
+    )
+    period: str | None = Field(
+        default=None,
+        description="Delivery period (month, quarter, season, year), when provided.",
+    )
+    delivery_start: str | None = Field(
+        default=None, description="First delivery day (YYYY-MM-DD), when provided."
+    )
+    delivery_end: str | None = Field(
+        default=None, description="Last delivery day (YYYY-MM-DD), when provided."
+    )
+    derived: bool | None = Field(
+        default=None,
+        description="True for an average derived from monthly contracts.",
+    )
     settlement: float | None = Field(
         default=None, description="Official settlement price, when provided."
     )
@@ -209,7 +244,9 @@ class OilFuturesFetcher(Fetcher[OilFuturesQueryParams, list[OilFuturesData]]):
 
         headers = build_request_headers(api_key)
         slug = FUTURES_CONTRACT_MAPPING[query.symbol]
-        path = f"/futures/{slug}/curve" if query.view == "curve" else f"/futures/{slug}"
+        path = f"/futures/{slug}"
+        if query.view == "curve" and query.symbol not in SETTLEMENT_CURVE_SYMBOLS:
+            path = f"{path}/curve"
 
         params: dict[str, str] = {}
         if query.date:
@@ -265,6 +302,9 @@ class OilFuturesFetcher(Fetcher[OilFuturesQueryParams, list[OilFuturesData]]):
                 merged["source"] = top_source
             if top_currency and not merged.get("currency"):
                 merged["currency"] = top_currency
+            if query.symbol in SETTLEMENT_CURVE_SYMBOLS:
+                merged["unit"] = container.get("unit")
+                merged["settlement_date"] = container.get("trade_date")
             enriched.append(merged)
 
         return attach_signature_receipt(enriched, receipt)
@@ -325,6 +365,11 @@ class OilFuturesFetcher(Fetcher[OilFuturesQueryParams, list[OilFuturesData]]):
                     ),
                     price=price,
                     currency=currency.strip(),
+                    unit=item.get("unit"),
+                    period=item.get("period"),
+                    delivery_start=item.get("delivery_start"),
+                    delivery_end=item.get("delivery_end"),
+                    derived=item.get("derived"),
                     settlement=_optional_float(item.get("settlement")),
                     settlement_date=(
                         item["settlement_date"].strip()
